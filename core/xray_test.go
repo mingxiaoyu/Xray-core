@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"encoding/base64"
 	"testing"
 
 	"github.com/xtls/xray-core/app/dispatcher"
@@ -14,10 +15,13 @@ import (
 	"github.com/xtls/xray-core/features/dns"
 	"github.com/xtls/xray-core/features/dns/localdns"
 	_ "github.com/xtls/xray-core/main/distro/all"
-	"github.com/xtls/xray-core/proxy/dokodemo"
-	"github.com/xtls/xray-core/proxy/vmess"
-	"github.com/xtls/xray-core/proxy/vmess/outbound"
+	"github.com/xtls/xray-core/proxy/freedom"
+	"github.com/xtls/xray-core/proxy/vless"
+	"github.com/xtls/xray-core/proxy/vless/inbound"
 	"github.com/xtls/xray-core/testing/servers/tcp"
+	"github.com/xtls/xray-core/transport/internet"
+	"github.com/xtls/xray-core/transport/internet/reality"
+	"github.com/xtls/xray-core/transport/internet/splithttp"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -39,6 +43,14 @@ func TestXrayClose(t *testing.T) {
 	port := tcp.PickPort()
 
 	userID := uuid.New()
+	privateKey := common.Must2(base64.RawURLEncoding.DecodeString("aGSYystUbf59_9_6LKRxD27rmSW_-2_nyd9YG_Gwbks"))
+	realitySettings := serial.ToTypedMessage(&reality.Config{
+		Type:        "tcp",
+		Dest:        "localhost:443",
+		ServerNames: []string{"localhost"},
+		PrivateKey:  privateKey,
+		ShortIds:    [][]byte{make([]byte, 8)},
+	})
 	config := &Config{
 		App: []*serial.TypedMessage{
 			serial.ToTypedMessage(&dispatcher.Config{}),
@@ -52,27 +64,27 @@ func TestXrayClose(t *testing.T) {
 						Range: []*net.PortRange{net.SinglePortRange(port)},
 					},
 					Listen: net.NewIPOrDomain(net.LocalHostIP),
+					StreamSettings: &internet.StreamConfig{
+						ProtocolName: "splithttp",
+						TransportSettings: []*internet.TransportConfig{{
+							ProtocolName: "splithttp",
+							Settings:     serial.ToTypedMessage(&splithttp.Config{Path: "/xhttp"}),
+						}},
+						SecurityType:     realitySettings.Type,
+						SecuritySettings: []*serial.TypedMessage{realitySettings},
+					},
 				}),
-				ProxySettings: serial.ToTypedMessage(&dokodemo.Config{
-					RewriteAddress:  net.NewIPOrDomain(net.LocalHostIP),
-					RewritePort:     uint32(0),
-					AllowedNetworks: []net.Network{net.Network_TCP},
+				ProxySettings: serial.ToTypedMessage(&inbound.Config{
+					Users: []*protocol.User{{
+						Account: serial.ToTypedMessage(&vless.Account{Id: userID.String()}),
+					}},
+					Decryption: "none",
 				}),
 			},
 		},
 		Outbound: []*OutboundHandlerConfig{
 			{
-				ProxySettings: serial.ToTypedMessage(&outbound.Config{
-					Receiver: &protocol.ServerEndpoint{
-						Address: net.NewIPOrDomain(net.LocalHostIP),
-						Port:    uint32(0),
-						User: &protocol.User{
-							Account: serial.ToTypedMessage(&vmess.Account{
-								Id: userID.String(),
-							}),
-						},
-					},
-				}),
+				ProxySettings: serial.ToTypedMessage(&freedom.Config{}),
 			},
 		},
 	}

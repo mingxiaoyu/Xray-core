@@ -80,6 +80,9 @@ func New(ctx context.Context, config *Config) (*Handler, error) {
 	}
 
 	a := handler.server.User.Account.(*vless.MemoryAccount)
+	if (a.Encryption == "" || a.Encryption == "none") && a.Flow != "" {
+		return nil, errors.New("VLESS over XHTTP requires an empty flow without VLESS encryption")
+	}
 	if a.Encryption != "" && a.Encryption != "none" {
 		s := strings.Split(a.Encryption, ".")
 		var nfsPKeysBytes [][]byte

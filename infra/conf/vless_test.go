@@ -26,7 +26,7 @@ func TestVLessOutbound(t *testing.T) {
 					"users": [
 						{
 							"id": "27848739-7e62-4138-9fd3-098a63964b6b",
-							"flow": "xtls-rprx-vision-udp443",
+							"flow": "",
 							"encryption": "none",
 							"level": 0
 						}
@@ -45,7 +45,7 @@ func TestVLessOutbound(t *testing.T) {
 					User: &protocol.User{
 						Account: serial.ToTypedMessage(&vless.Account{
 							Id:         "27848739-7e62-4138-9fd3-098a63964b6b",
-							Flow:       "xtls-rprx-vision-udp443",
+							Flow:       "",
 							Encryption: "none",
 						}),
 						Level: 0,
@@ -58,7 +58,7 @@ func TestVLessOutbound(t *testing.T) {
 				"address": "example.com",
 				"port": 443,
 				"id": "27848739-7e62-4138-9fd3-098a63964b6b",
-				"flow": "xtls-rprx-vision-udp443",
+				"flow": "",
 				"encryption": "none",
 				"level": 0
 			}`,
@@ -74,7 +74,7 @@ func TestVLessOutbound(t *testing.T) {
 					User: &protocol.User{
 						Account: serial.ToTypedMessage(&vless.Account{
 							Id:         "27848739-7e62-4138-9fd3-098a63964b6b",
-							Flow:       "xtls-rprx-vision-udp443",
+							Flow:       "",
 							Encryption: "none",
 						}),
 						Level: 0,
@@ -83,6 +83,36 @@ func TestVLessOutbound(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestVLessRejectsVisionWithoutEncryption(t *testing.T) {
+	inboundParser := loadJSON(func() Buildable { return new(VLessInboundConfig) })
+	for _, input := range []string{
+		`{"decryption":"none","flow":"xtls-rprx-vision","clients":[{"id":"27848739-7e62-4138-9fd3-098a63964b6b"}]}`,
+		`{"decryption":"none","clients":[{"id":"27848739-7e62-4138-9fd3-098a63964b6b","flow":"xtls-rprx-vision"}]}`,
+	} {
+		if _, err := inboundParser(input); err == nil {
+			t.Fatal("accepted Vision over XHTTP without VLESS decryption")
+		}
+	}
+	outboundParser := loadJSON(func() Buildable { return new(VLessOutboundConfig) })
+	for _, flow := range []string{"xtls-rprx-vision", "xtls-rprx-vision-udp443"} {
+		for _, input := range []string{
+			`{"address":"example.com","port":443,"id":"27848739-7e62-4138-9fd3-098a63964b6b","encryption":"none","flow":"` + flow + `"}`,
+			`{"vnext":[{"address":"example.com","port":443,"users":[{"id":"27848739-7e62-4138-9fd3-098a63964b6b","encryption":"none","flow":"` + flow + `"}]}]}`,
+		} {
+			if _, err := outboundParser(input); err == nil {
+				t.Fatal("accepted Vision over XHTTP without VLESS encryption")
+			}
+		}
+	}
+}
+
+func TestVLessInboundRejectsWebSocketFallback(t *testing.T) {
+	parser := loadJSON(func() Buildable { return new(VLessInboundConfig) })
+	if _, err := parser(`{"decryption":"none","fallbacks":[{"dest":"serve-ws-none"}]}`); err == nil {
+		t.Fatal("accepted removed WebSocket fallback")
+	}
 }
 
 func TestVLessInbound(t *testing.T) {
@@ -96,7 +126,7 @@ func TestVLessInbound(t *testing.T) {
 				"clients": [
 					{
 						"id": "27848739-7e62-4138-9fd3-098a63964b6b",
-						"flow": "xtls-rprx-vision",
+						"flow": "",
 						"level": 0,
 						"email": "love@example.com"
 					}
@@ -112,8 +142,8 @@ func TestVLessInbound(t *testing.T) {
 						"xver": 2
 					},
 					{
-						"path": "/innerws",
-						"dest": "serve-ws-none"
+						"path": "/inner",
+						"dest": "127.0.0.1:8080"
 					}
 				]
 			}`,
@@ -123,7 +153,7 @@ func TestVLessInbound(t *testing.T) {
 					{
 						Account: serial.ToTypedMessage(&vless.Account{
 							Id:   "27848739-7e62-4138-9fd3-098a63964b6b",
-							Flow: "xtls-rprx-vision",
+							Flow: "",
 						}),
 						Level: 0,
 						Email: "love@example.com",
@@ -147,9 +177,9 @@ func TestVLessInbound(t *testing.T) {
 					},
 					{
 						Alpn: "",
-						Path: "/innerws",
-						Type: "serve",
-						Dest: "serve-ws-none",
+						Path: "/inner",
+						Type: "tcp",
+						Dest: "127.0.0.1:8080",
 						Xver: 0,
 					},
 				},

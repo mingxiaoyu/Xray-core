@@ -24,6 +24,7 @@ import (
 	"github.com/xtls/xray-core/proxy"
 	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet"
+	"github.com/xtls/xray-core/transport/internet/reality"
 	"github.com/xtls/xray-core/transport/internet/stat"
 	"google.golang.org/protobuf/proto"
 )
@@ -100,6 +101,11 @@ func NewHandler(ctx context.Context, config *core.OutboundHandlerConfig) (outbou
 		return nil, err
 	}
 	h.proxyConfig = proxyConfig
+	if proxyConfig.ProtoReflect().Descriptor().FullName() == "xray.proxy.vless.outbound.Config" {
+		if h.streamSettings == nil || h.streamSettings.ProtocolName != "splithttp" || reality.ConfigFromStreamSettings(h.streamSettings) == nil {
+			return nil, errors.New("VLESS outbound requires XHTTP transport with REALITY security")
+		}
+	}
 
 	ctx = session.ContextWithFullHandler(ctx, h)
 
@@ -124,9 +130,6 @@ func NewHandler(ctx context.Context, config *core.OutboundHandlerConfig) (outbou
 			}
 			if config.Concurrency == 0 {
 				config.Concurrency = 8 // same as before
-			}
-			if config.Concurrency > 0 && config.Concurrency < 128 && h.streamSettings != nil && h.streamSettings.ProtocolName == "xdrive" {
-				config.Concurrency = 128
 			}
 			if config.Concurrency > 0 {
 				h.mux = &mux.ClientManager{

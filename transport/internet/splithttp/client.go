@@ -1,16 +1,12 @@
 package splithttp
 
 import (
-	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptrace"
-	"sync"
 	"sync/atomic"
 
-	"github.com/apernet/quic-go/http3"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/buf"
 	"github.com/xtls/xray-core/common/errors"
@@ -18,7 +14,6 @@ import (
 	"github.com/xtls/xray-core/common/signal/done"
 )
 
-// interface to abstract between use of browser dialer, vs net/http
 type DialerClient interface {
 	IsClosed() bool
 
@@ -34,10 +29,6 @@ type DefaultDialerClient struct {
 	transportConfig *Config
 	client          *http.Client
 	closed          atomic.Bool
-	httpVersion     string
-	// pool of net.Conn, created using dialUploadConn
-	uploadRawPool  *sync.Pool
-	dialUploadConn func(ctxInner context.Context) (net.Conn, error)
 }
 
 func (c *DefaultDialerClient) IsClosed() bool {
@@ -45,7 +36,7 @@ func (c *DefaultDialerClient) IsClosed() bool {
 }
 
 func (c *DefaultDialerClient) OpenStream(ctx context.Context, url string, sessionId string, body io.Reader, uploadOnly bool) (wrc io.ReadCloser, remoteAddr, localAddr net.Addr, err error) {
-	// this is done when the TCP/UDP connection to the server was established,
+	// this is done when the TCP connection to the server was established,
 	// and we can unblock the Dial function and print correct net addresses in
 	// logs
 	gotConn := done.New()
@@ -106,83 +97,17 @@ func (c *DefaultDialerClient) PostPacket(ctx context.Context, url string, sessio
 	}
 	c.transportConfig.FillPacketRequest(req, sessionId, seqStr, payload)
 
-	if c.httpVersion != "1.1" {
-		resp, err := c.client.Do(req)
-		if err != nil {
-			c.closed.Store(true)
-			return err
-		}
-
-		io.Copy(io.Discard, resp.Body)
-		defer resp.Body.Close()
-
-		if resp.StatusCode != 200 {
-			return errors.New("bad status code:", resp.Status)
-		}
-	} else {
-		// stringify the entire HTTP/1.1 request so it can be
-		// safely retried. if instead req.Write is called multiple
-		// times, the body is already drained after the first
-		// request
-		requestBuff := new(bytes.Buffer)
-		requestBuff.Grow(512 + int(req.ContentLength))
-		common.Must(req.Write(requestBuff))
-
-		var uploadConn any
-		var h1UploadConn *H1Conn
-
-		for {
-			uploadConn = c.uploadRawPool.Get()
-			newConnection := uploadConn == nil
-			if newConnection {
-				newConn, err := c.dialUploadConn(context.WithoutCancel(ctx))
-				if err != nil {
-					return err
-				}
-				h1UploadConn = NewH1Conn(newConn)
-				uploadConn = h1UploadConn
-			} else {
-				h1UploadConn = uploadConn.(*H1Conn)
-
-				// TODO: Replace 0 here with a config value later
-				// Or add some other condition for optimization purposes
-				if h1UploadConn.UnreadedResponsesCount > 0 {
-					resp, err := http.ReadResponse(h1UploadConn.RespBufReader, req)
-					if err != nil {
-						c.closed.Store(true)
-						return fmt.Errorf("error while reading response: %s", err.Error())
-					}
-					io.Copy(io.Discard, resp.Body)
-					defer resp.Body.Close()
-					if resp.StatusCode != 200 {
-						return fmt.Errorf("got non-200 error response code: %d", resp.StatusCode)
-					}
-				}
-			}
-
-			_, err := h1UploadConn.Write(requestBuff.Bytes())
-			// if the write failed, we try another connection from
-			// the pool, until the write on a new connection fails.
-			// failed writes to a pooled connection are normal when
-			// the connection has been closed in the meantime.
-			if err == nil {
-				break
-			} else if newConnection {
-				return err
-			}
-		}
-
-		c.uploadRawPool.Put(uploadConn)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		c.closed.Store(true)
+		return err
 	}
 
-	return nil
-}
+	io.Copy(io.Discard, resp.Body)
+	defer resp.Body.Close()
 
-// HTTP/1.1 and HTTP/2 will close itself, we only handle HTTP/3 here
-func (c *DefaultDialerClient) Close() error {
-	transport := c.client.Transport
-	if h3Transport, ok := transport.(*http3.Transport); ok {
-		h3Transport.Close()
+	if resp.StatusCode != 200 {
+		return errors.New("bad status code:", resp.Status)
 	}
 	return nil
 }

@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xtls/xray-core/common/log"
+	"github.com/xtls/xray-core/app/proxyman"
 	. "github.com/xtls/xray-core/infra/conf"
+	"github.com/xtls/xray-core/proxy/freedom"
 	"github.com/xtls/xray-core/transport/internet"
-	finalmaskcustom "github.com/xtls/xray-core/transport/internet/finalmask/header/custom"
+	"github.com/xtls/xray-core/transport/internet/reality"
 	"github.com/xtls/xray-core/transport/internet/splithttp"
-	"github.com/xtls/xray-core/transport/internet/xdrive"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -162,477 +162,291 @@ func TestSocketConfig(t *testing.T) {
 	}
 }
 
-func TestHeaderCustomUDPBuild(t *testing.T) {
-	parser := loadJSON(func() Buildable { return new(HeaderCustomUDP) })
-
-	runMultiTestCase(t, []TestCase{
-		{
-			Input: `{
-				"client": [
-					{
-						"type": "hex",
-						"packet": "aabb"
-					},
-					{
-						"rand": 2,
-						"capture": "seed",
-						"randRange": "16-32"
-					}
-				],
-				"server": [
-					{
-						"capture": "txid",
-						"transform": {
-							"op": "concat",
-							"args": [
-								{"reuse": "seed"},
-								{"u64": 258},
-								{"type": "hex", "bytes": "c0de"}
-							]
-						}
-					},
-					{
-						"reuse": "txid"
-					}
-				],
-				"mode": "standalone"
-			}`,
-			Parser: parser,
-			Output: &finalmaskcustom.UDPStandaloneConfig{
-				Client: []*finalmaskcustom.UDPItem{
-					{
-						RandMax: 255,
-						Packet:  []byte{0xAA, 0xBB},
-					},
-					{
-						Rand:    2,
-						RandMin: 16,
-						RandMax: 32,
-						Save:    "seed",
-					},
-				},
-				Server: []*finalmaskcustom.UDPItem{
-					{
-						RandMax: 255,
-						Save:    "txid",
-						Expr: &finalmaskcustom.Expr{
-							Op: "concat",
-							Args: []*finalmaskcustom.ExprArg{
-								{
-									Value: &finalmaskcustom.ExprArg_Var{
-										Var: "seed",
-									},
-								},
-								{
-									Value: &finalmaskcustom.ExprArg_U64{
-										U64: 258,
-									},
-								},
-								{
-									Value: &finalmaskcustom.ExprArg_Bytes{
-										Bytes: []byte{0xC0, 0xDE},
-									},
-								},
-							},
-						},
-					},
-					{
-						RandMax: 255,
-						Var:     "txid",
-					},
-				},
-			},
-		},
-	})
-}
-
-func TestHeaderCustomTCPBuildRejectsMixedItemKinds(t *testing.T) {
-	parser := loadJSON(func() Buildable { return new(HeaderCustomTCP) })
-
-	_, err := parser(`{
-		"clients": [[
-			{
-				"packet": [1, 2],
-				"reuse": "txid"
-			}
-		]]
-	}`)
-	if err == nil || !strings.Contains(err.Error(), "exactly one item kind") {
-		t.Fatalf("expected mixed item kind rejection, got %v", err)
-	}
-}
-
-func TestHeaderCustomUDPBuildRejectsInvalidVariableNames(t *testing.T) {
-	parser := loadJSON(func() Buildable { return new(HeaderCustomUDP) })
-
-	_, err := parser(`{
-		"client": [
-			{
-				"capture": "bad-name",
-				"rand": 4
-			}
-		]
-	}`)
-	if err == nil || !strings.Contains(err.Error(), "invalid variable name") {
-		t.Fatalf("expected invalid variable name rejection, got %v", err)
-	}
-}
-
-func TestHeaderCustomUDPBuildRejectsExprWithoutArgs(t *testing.T) {
-	parser := loadJSON(func() Buildable { return new(HeaderCustomUDP) })
-
-	_, err := parser(`{
-		"client": [
-			{
-				"transform": {
-					"op": "concat"
-				}
-			}
-		]
-	}`)
-	if err == nil || !strings.Contains(err.Error(), "transform args") {
-		t.Fatalf("expected transform arg rejection, got %v", err)
-	}
-}
-
-func TestXDriveStreamConfig(t *testing.T) {
-	config := new(StreamConfig)
-	if err := json.Unmarshal([]byte(`{
-		"method": "xdrive",
-		"xdriveSettings": {
-			"remoteFolder": "/tmp/xdrive",
-			"service": "local"
-		}
-	}`), config); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-
-	built, err := config.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	if built.ProtocolName != "xdrive" {
-		t.Fatalf("ProtocolName is %q, want %q", built.ProtocolName, "xdrive")
-	}
-	if len(built.TransportSettings) != 1 || built.TransportSettings[0].ProtocolName != "xdrive" {
-		t.Fatalf("TransportSettings is %v, want a single xdrive entry", built.TransportSettings)
-	}
-}
-
-func TestXDriveRejectsUnknownService(t *testing.T) {
-	config := new(XDriveConfig)
-	if err := json.Unmarshal([]byte(`{"remoteFolder": "/tmp/xdrive", "service": "Dropbox"}`), config); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-	if _, err := config.Build(); err == nil || !strings.Contains(err.Error(), `use "google-drive", "template", "s3" or "local"`) {
-		t.Fatalf("expected an unknown service error, got %v", err)
-	}
-}
-
-func TestXDriveGoogleDriveName(t *testing.T) {
-	for _, service := range []string{"google-drive", "Google Drive"} {
-		config := &XDriveConfig{RemoteFolder: "folder-id", Service: service, Secrets: []string{"a", "b", "c"}}
-		built, err := config.Build()
-		if err != nil {
-			t.Fatalf("%s: %v", service, err)
-		}
-		if got := built.(*xdrive.Config).Service; got != "google-drive" {
-			t.Errorf("%s: service is %q, want google-drive", service, got)
-		}
-		config = &XDriveConfig{RemoteFolder: "folder-id", Service: service, Secrets: []string{"a", "b"}}
-		if _, err := config.Build(); err == nil {
-			t.Errorf("%s: accepted two secrets", service)
-		}
-	}
-}
-
-func TestXDriveTemplateStreamConfig(t *testing.T) {
-	config := new(StreamConfig)
-	if err := json.Unmarshal([]byte(`{
-		"method": "xdrive",
-		"xdriveSettings": {
-			"remoteFolder": "folder",
-			"service": "template",
-			"secrets": ["user", "pass"],
-			"template": {
-				"flatten": true,
-				"auth": {"type": "basic", "username": "{secret0}", "password": "{secret1}"},
-				"put": {"method": "PUT", "url": "https://dav.example/{folder}/{name}"},
-				"get": {"method": "GET", "url": "https://dav.example/{folder}/{name}"},
-				"delete": {"method": "DELETE", "url": "https://dav.example/{folder}/{name}"},
-				"list": {"method": "PROPFIND", "url": "https://dav.example/{folder}/", "namesRegex": "<d:href>/folder/([^<]+)</d:href>"}
-			}
-		}
-	}`), config); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-	built, err := config.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
-	if built.ProtocolName != "xdrive" {
-		t.Fatalf("ProtocolName is %q, want xdrive", built.ProtocolName)
-	}
-}
-
-type logLines []string
-
-func (l *logLines) Handle(msg log.Message) {
-	*l = append(*l, msg.String())
-}
-
-// "alpn" ["http/1.1"] is warned about where the hello does not carry it, which
-// is outside ECH with a fingerprint that has an ALPN of its own
-func TestXDriveHTTP1ALPNWarning(t *testing.T) {
-	var lines logLines
-	log.RegisterHandler(&lines)
-
-	for _, c := range []struct {
-		method, tlsSettings string
-		warn                bool
-	}{
-		{"xdrive", `{}`, false},
-		{"xdrive", `{"alpn": ["http/1.1"]}`, true},
-		{"xdrive", `{"alpn": ["http/1.1"], "fingerprint": "Firefox"}`, true},
-		{"raw", `{"alpn": ["http/1.1"]}`, false},
-		{"xdrive", `{"alpn": ["h2", "http/1.1"]}`, false},
-		{"xdrive", `{"alpn": ["http/1.1"], "echConfigList": "udp://1.1.1.1"}`, false},
-		{"xdrive", `{"alpn": ["http/1.1"], "fingerprint": "unsafe"}`, false},
-		{"xdrive", `{"alpn": ["http/1.1"], "fingerprint": "hellogolang"}`, false},
-		{"xdrive", `{"alpn": ["http/1.1"], "fingerprint": "randomized"}`, false},
-		{"xdrive", `{"alpn": ["http/1.1"], "fingerprint": "hellorandomizednoalpn"}`, false},
-	} {
-		lines = nil
-		config := new(StreamConfig)
-		if err := json.Unmarshal([]byte(`{
-			"method": "`+c.method+`",
-			"security": "tls",
-			"tlsSettings": `+c.tlsSettings+`,
-			"xdriveSettings": {"remoteFolder": "/tmp/xdrive", "service": "local"}
-		}`), config); err != nil {
-			t.Fatalf("Unmarshal: %v", err)
-		}
-		if _, err := config.Build(); err != nil {
-			t.Fatalf("%s %s: %v", c.method, c.tlsSettings, err)
-		}
-		warned := false
-		for _, line := range lines {
-			warned = warned || strings.HasPrefix(line, "[Warning]") && strings.Contains(line, `"alpn"`)
-		}
-		if warned != c.warn {
-			t.Errorf("%s %s: warned %v, want %v", c.method, c.tlsSettings, warned, c.warn)
-		}
-	}
-}
-
-// over h3 Google Drive takes only the noise mask, and no service takes brutal
-func TestXDriveH3Checks(t *testing.T) {
-	const (
-		drive       = `"method": "xdrive", "xdriveSettings": {"remoteFolder": "f", "service": "google-drive", "secrets": ["a", "b", "c"]}`
-		local       = `"method": "xdrive", "xdriveSettings": {"remoteFolder": "/tmp/xdrive", "service": "local"}`
-		noise       = `{"type": "Noise", "settings": {"noise": [{"rand": "50-100"}]}}`
-		salamander  = `{"type": "salamander", "settings": {"password": "p"}}`
-		forceBrutal = `{"quicParams": {"congestion": "force-brutal", "brutalUp": "10 mbps"}}`
-	)
-	for _, c := range []struct {
-		alpn, transport, finalmask string
-		ok                         bool
-	}{
-		{`["h3"]`, drive, `{"udp": [` + noise + `]}`, true},
-		{`["h3"]`, drive, `{"udp": [` + salamander + `]}`, false},
-		{`["h3"]`, drive, `{"udp": [` + noise + `, ` + salamander + `]}`, false},
-		{`["h3"]`, local, `{"udp": [` + salamander + `]}`, true},
-		{`["h3"]`, `"method": "xdrive"`, `{"udp": [` + salamander + `]}`, true},
-		{`["h2"]`, drive, `{"udp": [` + salamander + `]}`, true},
-		{`null`, drive, `{"udp": [` + salamander + `]}`, true},
-		{`["h3"]`, drive, `null`, true},
-		{`["h3"]`, drive, `{"quicParams": {"congestion": "bbr"}}`, true},
-		{`["h3"]`, drive, `{"quicParams": {"congestion": "brutal"}}`, false},
-		{`["h3"]`, local, forceBrutal, false},
-		{`["h3", "h2"]`, drive, `{"quicParams": {"congestion": "brutal"}}`, true},
-		{`["h3"]`, `"method": "xhttp"`, forceBrutal, true},
-	} {
-		config := new(StreamConfig)
-		if err := json.Unmarshal([]byte(`{
-			`+c.transport+`,
-			"security": "tls",
-			"tlsSettings": {"alpn": `+c.alpn+`},
-			"finalmask": `+c.finalmask+`
-		}`), config); err != nil {
-			t.Fatalf("Unmarshal: %v", err)
-		}
-		if _, err := config.Build(); (err == nil) != c.ok {
-			t.Errorf("alpn %s, %s, finalmask %s: %v", c.alpn, c.transport, c.finalmask, err)
-		}
-	}
-}
-
-// one h3 connection is not held back by a window like h2, so h3 takes one by default
-func TestXDriveH3Connections(t *testing.T) {
-	for _, c := range []struct {
-		alpn string
-		want int32
-	}{
-		{`["h3"]`, 1},
-		{`["h2"]`, 4},
-		{`null`, 4},
-	} {
-		config := new(StreamConfig)
-		if err := json.Unmarshal([]byte(`{
-			"method": "xdrive",
-			"xdriveSettings": {"remoteFolder": "f", "service": "google-drive", "secrets": ["a", "b", "c"]},
-			"security": "tls",
-			"tlsSettings": {"alpn": `+c.alpn+`}
-		}`), config); err != nil {
-			t.Fatalf("Unmarshal: %v", err)
-		}
-		built, err := config.Build()
-		if err != nil {
-			t.Fatalf("alpn %s: %v", c.alpn, err)
-		}
-		xs, err := built.TransportSettings[0].Settings.GetInstance()
-		if err != nil {
-			t.Fatalf("alpn %s: %v", c.alpn, err)
-		}
-		if got := xs.(*xdrive.Config).Xmux.MaxConnections; got.From != c.want || got.To != c.want {
-			t.Errorf("alpn %s: maxConnections is %d-%d, want %d", c.alpn, got.From, got.To, c.want)
-		}
-	}
-}
-
-func TestXDriveTemplateNeedsTemplate(t *testing.T) {
-	config := new(XDriveConfig)
-	if err := json.Unmarshal([]byte(`{"remoteFolder": "f", "service": "template"}`), config); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-	if _, err := config.Build(); err == nil {
-		t.Fatal("Build accepted a template service without a template")
-	}
-}
-
 const (
-	xdriveStream = `"streamSettings": {"network": "xdrive", "xdriveSettings": {"remoteFolder": "f", "service": "local"}}`
-	xdriveID     = `"id": "27848739-7e62-4138-9fd3-098a63964b6b"`
-	xdriveServer = `"address": "127.0.0.1", "port": 443, ` + xdriveID
-	xdriveEnc    = `"encryption": "mlkem768x25519plus.native.0rtt.XKbaq1BuzJKKKPxZbwgRpn-gYQbnhrYketgezASCL1I"`
-	xdriveDec    = `"decryption": "mlkem768x25519plus.native.600s.UKfUEMDdjlEnycTMBP0a08acky8vRRKSrM1MRnaYk3s"`
+	realityClientSettings = `{"fingerprint":"chrome","serverName":"example.com","publicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","shortId":"0123456789abcdef"}`
+	realityServerSettings = `{"target":"example.com:443","serverNames":["example.com"],"privateKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","shortIds":["0123456789abcdef"]}`
+	vlessClientSettings   = `{"address":"127.0.0.1","port":443,"id":"27848739-7e62-4138-9fd3-098a63964b6b","encryption":"none"}`
+	vlessServerSettings   = `{"clients":[{"id":"27848739-7e62-4138-9fd3-098a63964b6b"}],"decryption":"none"}`
 )
 
-func TestXDriveOutboundConfig(t *testing.T) {
-	build := func(s string) error {
-		c := new(OutboundDetourConfig)
-		if err := json.Unmarshal([]byte(s), c); err != nil {
-			return err
-		}
-		_, err := c.Build()
-		return err
-	}
-
-	for _, input := range []string{
-		`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `}, ` + xdriveStream + `, "mux": {"enabled": true}}`,
-		`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `}, ` + xdriveStream + `, "mux": {"enabled": true, "concurrency": 0, "xudpConcurrency": 8, "xudpProxyUDP443": "allow"}}`,
-		`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `, "reverse": {"tag": "r"}}, ` + xdriveStream + `}`,
-		`{"protocol": "vless", "settings": {"vnext": [{"address": "127.0.0.1", "port": 443, "users": [{` + xdriveID + `, ` + xdriveEnc + `}]}]}, ` + xdriveStream + `, "mux": {"enabled": true}}`,
-	} {
-		if err := build(input); err != nil {
-			t.Errorf("%s: %v", input, err)
+func TestTransportProtocolRetainedOnly(t *testing.T) {
+	for _, network := range []string{"xhttp", "splithttp", "XHTTP", "SplitHTTP"} {
+		if got, err := TransportProtocol(network).Build(); err != nil || got != "splithttp" {
+			t.Errorf("%s: got %q, %v", network, got, err)
 		}
 	}
-	for _, c := range []struct{ input, err string }{
-		{`{"protocol": "vless", "settings": {` + xdriveServer + `, "encryption": "none"}, ` + xdriveStream + `, "mux": {"enabled": true}}`, `"encryption"`},
-		{`{"protocol": "vless", "settings": {"address": "example.com", "port": 443, ` + xdriveID + `, "encryption": "none"}, ` + xdriveStream + `, "mux": {"enabled": true}}`, `"encryption"`},
-		{`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `}, ` + xdriveStream + `}`, `"mux"`},
-		{`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `}, ` + xdriveStream + `, "mux": {"enabled": false}}`, `"mux"`},
-		{`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `}, ` + xdriveStream + `, "mux": {"enabled": true, "concurrency": -1}}`, `"mux"`},
-		{`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `}, ` + xdriveStream + `, "mux": {"enabled": true, "xudpConcurrency": -1}}`, `"mux"`},
-		{`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `}, ` + xdriveStream + `, "mux": {"enabled": true, "xudpProxyUDP443": "skip"}}`, `"mux"`},
-		{`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `, "flow": "xtls-rprx-vision"}, ` + xdriveStream + `, "mux": {"enabled": true, "concurrency": -1}}`, `"flow"`},
-		{`{"protocol": "vless", "settings": {"vnext": [{"address": "127.0.0.1", "port": 443, "users": [{` + xdriveID + `, ` + xdriveEnc + `, "flow": "xtls-rprx-vision"}]}]}, ` + xdriveStream + `, "mux": {"enabled": true, "concurrency": -1}}`, `"flow"`},
-		{`{"protocol": "vless", "settings": {` + xdriveServer + `, ` + xdriveEnc + `, "testpre": 1}, ` + xdriveStream + `, "mux": {"enabled": true}}`, `"testpre"`},
-		{`{"protocol": "vmess", "settings": {` + xdriveServer + `}, ` + xdriveStream + `, "mux": {"enabled": true}}`, "VLESS"},
-		{`{"protocol": "trojan", "settings": {"address": "example.com", "port": 443, "password": "p"}, ` + xdriveStream + `, "mux": {"enabled": true}}`, "VLESS"},
-		{`{"protocol": "freedom", ` + xdriveStream + `}`, "VLESS"},
-	} {
-		if err := build(c.input); err == nil || !strings.Contains(err.Error(), "xdrive transport") || !strings.Contains(err.Error(), c.err) {
-			t.Errorf("expected an xdrive error about %s for %s, got %v", c.err, c.input, err)
+	for _, network := range []string{"", "raw", "tcp", "kcp", "mkcp", "grpc", "ws", "websocket", "httpupgrade", "h2", "h3", "http", "quic", "hysteria", "masque", "xdrive", "udp"} {
+		if _, err := TransportProtocol(network).Build(); err == nil {
+			t.Errorf("accepted removed transport %q", network)
 		}
 	}
 }
 
-func TestXDriveInboundConfig(t *testing.T) {
-	build := func(s string) error {
-		c := new(InboundDetourConfig)
-		if err := json.Unmarshal([]byte(s), c); err != nil {
-			return err
-		}
-		_, err := c.Build()
-		return err
-	}
-
-	for _, input := range []string{
-		`{"protocol": "vless", "port": 443, "settings": {"clients": [{` + xdriveID + `}], ` + xdriveDec + `}, ` + xdriveStream + `}`,
-		`{"protocol": "vless", "listen": "@xdrive", "settings": {"clients": [{` + xdriveID + `}], ` + xdriveDec + `}, ` + xdriveStream + `}`,
-	} {
-		if err := build(input); err != nil {
-			t.Errorf("%s: %v", input, err)
-		}
-	}
-	for _, c := range []struct{ input, err string }{
-		{`{"protocol": "vless", "port": 443, "settings": {"clients": [{` + xdriveID + `}], "decryption": "none"}, ` + xdriveStream + `}`, `"decryption"`},
-		{`{"protocol": "vless", "port": 443, "settings": {"clients": [{` + xdriveID + `}], ` + xdriveDec + `, "flow": "xtls-rprx-vision"}, ` + xdriveStream + `}`, `"flow"`},
-		{`{"protocol": "vless", "port": 443, "settings": {"clients": [{` + xdriveID + `, "flow": "xtls-rprx-vision"}], ` + xdriveDec + `}, ` + xdriveStream + `}`, `"flow"`},
-		{`{"protocol": "vmess", "port": 443, "settings": {"clients": [{` + xdriveID + `}]}, ` + xdriveStream + `}`, "VLESS"},
-		{`{"protocol": "vless", "port": "10800-10803", "settings": {"clients": [{` + xdriveID + `}], ` + xdriveDec + `}, ` + xdriveStream + `}`, "one port"},
-	} {
-		if err := build(c.input); err == nil || !strings.Contains(err.Error(), "xdrive transport") || !strings.Contains(err.Error(), c.err) {
-			t.Errorf("expected an xdrive error about %s for %s, got %v", c.err, c.input, err)
+func TestStreamConfigRetainedTransports(t *testing.T) {
+	for _, network := range []string{"", `"network":"xhttp",`, `"network":"splithttp",`, `"method":"xhttp",`, `"network":"XHTTP","method":"SplitHTTP",`} {
+		for _, settings := range []string{"xhttpSettings", "splithttpSettings"} {
+			for _, mode := range []string{"auto", "packet-up", "stream-up", "stream-one"} {
+				t.Run(network+settings+mode, func(t *testing.T) {
+					var config StreamConfig
+					input := `{` + network + `"security":"REALITY","realitySettings":` + realityClientSettings + `,"` + settings + `":{"path":"/retained","mode":"` + mode + `"},"sockopt":{"mark":7}}`
+					if err := json.Unmarshal([]byte(input), &config); err != nil {
+						t.Fatal(err)
+					}
+					built, err := config.Build()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if built.ProtocolName != "splithttp" || built.SecurityType != "xray.transport.internet.reality.Config" {
+						t.Fatalf("unexpected stream: %v", built)
+					}
+					if len(built.SecuritySettings) != 1 || len(built.TransportSettings) != 1 || built.TransportSettings[0].ProtocolName != "splithttp" {
+						t.Fatalf("unexpected retained settings: %v", built)
+					}
+					security, err := built.SecuritySettings[0].GetInstance()
+					if err != nil || security.(*reality.Config).Fingerprint != "chrome" {
+						t.Fatalf("unexpected REALITY config: %v, %v", security, err)
+					}
+					transport, err := built.TransportSettings[0].Settings.GetInstance()
+					if err != nil || transport.(*splithttp.Config).Path != "/retained" || transport.(*splithttp.Config).Mode != mode {
+						t.Fatalf("unexpected XHTTP config: %v, %v", transport, err)
+					}
+					if built.SocketSettings == nil || built.SocketSettings.Mark != 7 {
+						t.Fatalf("socket settings lost: %v", built.SocketSettings)
+					}
+				})
+			}
 		}
 	}
 }
 
-func TestXDriveXmux(t *testing.T) {
-	defaults := func(connections int32) *splithttp.XmuxConfig {
-		return &splithttp.XmuxConfig{
-			MaxConcurrency:   &splithttp.RangeConfig{},
-			MaxConnections:   &splithttp.RangeConfig{From: connections, To: connections},
-			CMaxReuseTimes:   &splithttp.RangeConfig{},
-			HMaxRequestTimes: &splithttp.RangeConfig{},
-			HMaxReusableSecs: &splithttp.RangeConfig{From: 1800, To: 3000},
+func TestStreamConfigRejectsRemovedNetworkAndSecurity(t *testing.T) {
+	for _, fields := range []string{
+		`"network":"tcp","security":"reality"`,
+		`"network":"ws","security":"reality"`,
+		`"network":"xhttp","method":"tcp","security":"reality"`,
+		`"network":"tcp","method":"xhttp","security":"reality"`,
+		`"security":""`, `"security":"none"`, `"security":"tls"`, `"security":"xtls"`,
+		`"security":"unknown"`, `"network":"xhttp"`,
+	} {
+		var config StreamConfig
+		if err := json.Unmarshal([]byte(`{`+fields+`,"realitySettings":`+realityClientSettings+`}`), &config); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.Build(); err == nil {
+			t.Errorf("accepted %s", fields)
 		}
 	}
-	for _, c := range []struct {
-		input string
-		want  *splithttp.XmuxConfig
-	}{
-		{`{"service": "google-drive", "secrets": ["a", "b", "c"]}`, defaults(4)},
-		{`{"service": "template", "template": {}}`, defaults(1)},
-		{`{"service": "google-drive", "secrets": ["a", "b", "c"], "xmux": {"maxConcurrency": "1-2", "hMaxRequestTimes": 100, "hKeepAlivePeriod": -1}}`, &splithttp.XmuxConfig{
-			MaxConcurrency:   &splithttp.RangeConfig{From: 1, To: 2},
-			MaxConnections:   &splithttp.RangeConfig{},
-			CMaxReuseTimes:   &splithttp.RangeConfig{},
-			HMaxRequestTimes: &splithttp.RangeConfig{From: 100, To: 100},
-			HMaxReusableSecs: &splithttp.RangeConfig{},
-			HKeepAlivePeriod: -1,
-		}},
+	var config StreamConfig
+	if err := json.Unmarshal([]byte(`{"network":"xhttp","security":"reality"}`), &config); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Build(); err == nil || !strings.Contains(err.Error(), "realitySettings") {
+		t.Fatalf("expected missing REALITY settings rejection, got %v", err)
+	}
+}
+
+func TestStreamConfigRejectsRemovedSettings(t *testing.T) {
+	for _, field := range []string{"tlsSettings", "rawSettings", "tcpSettings", "TcpSettings", "kcpSettings", "grpcSettings", "wsSettings", "websocketSettings", "httpupgradeSettings", "hysteriaSettings", "masqueSettings", "xdriveSettings", "httpSettings", "quicSettings", "finalmask"} {
+		for _, value := range []string{"{}", "null"} {
+			input := `{"network":"xhttp","security":"reality","realitySettings":` + realityClientSettings + `,"` + field + `":` + value + `}`
+			var stream StreamConfig
+			if err := json.Unmarshal([]byte(input), &stream); err == nil || !strings.Contains(err.Error(), field) {
+				t.Errorf("expected rejection of %s:%s, got %v", field, value, err)
+			}
+			var config Config
+			if err := json.Unmarshal([]byte(`{"outbounds":[{"protocol":"vless","streamSettings":`+input+`}]}`), &config); err == nil {
+				t.Errorf("top-level config silently ignored %s:%s", field, value)
+			}
+		}
+	}
+}
+
+func TestStreamConfigDownloadSettings(t *testing.T) {
+	for _, extra := range []bool{false, true} {
+		for _, security := range []string{"reality", "none", "tls"} {
+			settings := `{"downloadSettings":{"network":"splithttp","security":"` + security + `","realitySettings":` + realityClientSettings + `}}`
+			if extra {
+				settings = `{"extra":` + settings + `}`
+			}
+			var config StreamConfig
+			input := `{"network":"xhttp","security":"reality","realitySettings":` + realityClientSettings + `,"xhttpSettings":` + settings + `}`
+			if err := json.Unmarshal([]byte(input), &config); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := config.Build(); (err == nil) != (security == "reality") {
+				t.Errorf("extra %v, security %s: %v", extra, security, err)
+			}
+		}
+		settings := `{"downloadSettings":{"network":"xhttp","security":"reality","realitySettings":` + realityClientSettings + `,"tcpSettings":null}}`
+		if extra {
+			settings = `{"extra":` + settings + `}`
+		}
+		var config StreamConfig
+		input := `{"network":"xhttp","security":"reality","realitySettings":` + realityClientSettings + `,"xhttpSettings":` + settings + `}`
+		err := json.Unmarshal([]byte(input), &config)
+		if err == nil {
+			_, err = config.Build()
+		}
+		if err == nil || !strings.Contains(err.Error(), "tcpSettings") {
+			t.Errorf("extra %v: expected removed nested settings rejection, got %v", extra, err)
+		}
+	}
+}
+
+func TestVLessDetourRetainedCombinations(t *testing.T) {
+	for _, network := range []string{"xhttp", "splithttp"} {
+		for _, protocol := range []string{"vless", "VLESS"} {
+			var inbound InboundDetourConfig
+			input := `{"protocol":"` + protocol + `","port":443,"settings":` + vlessServerSettings + `,"streamSettings":{"network":"` + network + `","security":"reality","realitySettings":` + realityServerSettings + `}}`
+			if err := json.Unmarshal([]byte(input), &inbound); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := inbound.Build(); err != nil {
+				t.Errorf("inbound %s/%s: %v", protocol, network, err)
+			}
+			var outbound OutboundDetourConfig
+			input = `{"protocol":"` + protocol + `","settings":` + vlessClientSettings + `,"streamSettings":{"network":"` + network + `","security":"reality","realitySettings":` + realityClientSettings + `}}`
+			if err := json.Unmarshal([]byte(input), &outbound); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := outbound.Build(); err != nil {
+				t.Errorf("outbound %s/%s: %v", protocol, network, err)
+			}
+		}
+	}
+}
+
+func TestVLessDetourRequiresExplicitStreamSettings(t *testing.T) {
+	for _, fields := range []string{
+		"", `,"streamSettings":null`, `,"streamSettings":{}`,
+		`,"streamSettings":{"security":"reality","realitySettings":` + realityClientSettings + `}`,
+		`,"streamSettings":{"method":"xhttp","security":"reality","realitySettings":` + realityClientSettings + `}`,
+		`,"streamSettings":{"network":"tcp","security":"reality","realitySettings":` + realityClientSettings + `}`,
+		`,"streamSettings":{"network":"xhttp"}`,
+		`,"streamSettings":{"network":"xhttp","security":"none"}`,
+		`,"streamSettings":{"network":"xhttp","security":"tls"}`,
+		`,"streamSettings":{"network":"xhttp","security":"reality"}`,
 	} {
-		config := new(XDriveConfig)
-		if err := json.Unmarshal([]byte(c.input), config); err != nil {
-			t.Fatalf("%s: Unmarshal: %v", c.input, err)
+		var inbound InboundDetourConfig
+		if err := json.Unmarshal([]byte(`{"protocol":"vless","port":443,"settings":`+vlessServerSettings+fields+`}`), &inbound); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := inbound.Build(); err == nil {
+			t.Errorf("inbound accepted %s", fields)
+		}
+		var outbound OutboundDetourConfig
+		if err := json.Unmarshal([]byte(`{"protocol":"vless","settings":`+vlessClientSettings+fields+`}`), &outbound); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := outbound.Build(); err == nil {
+			t.Errorf("private-address outbound accepted %s", fields)
+		}
+	}
+}
+
+func TestVLessEncryptionRequiresRealityStream(t *testing.T) {
+	const encryption = `"mlkem768x25519plus.native.0rtt.XKbaq1BuzJKKKPxZbwgRpn-gYQbnhrYketgezASCL1I"`
+	const decryption = `"mlkem768x25519plus.native.600s.UKfUEMDdjlEnycTMBP0a08acky8vRRKSrM1MRnaYk3s"`
+	for _, fields := range []string{"", `,"streamSettings":{"network":"xhttp","security":"none"}`} {
+		var inbound InboundDetourConfig
+		settings := strings.Replace(vlessServerSettings, `"none"`, decryption, 1)
+		if err := json.Unmarshal([]byte(`{"protocol":"vless","port":443,"settings":`+settings+fields+`}`), &inbound); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := inbound.Build(); err == nil || !strings.Contains(err.Error(), "streamSettings") {
+			t.Errorf("encrypted inbound accepted without REALITY: %v", err)
+		}
+		var outbound OutboundDetourConfig
+		settings = strings.Replace(vlessClientSettings, `"none"`, encryption, 1)
+		if err := json.Unmarshal([]byte(`{"protocol":"vless","settings":`+settings+fields+`}`), &outbound); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := outbound.Build(); err == nil || !strings.Contains(err.Error(), "streamSettings") {
+			t.Errorf("encrypted outbound accepted without REALITY: %v", err)
+		}
+	}
+}
+
+func TestDetourRejectsRemovedProtocols(t *testing.T) {
+	for _, protocol := range []string{"tunnel", "dokodemo-door", "http", "shadowsocks", "mixed", "socks", "vmess", "trojan", "wireguard", "hysteria", "masque", "tun", "loopback", "dns", "unknown"} {
+		var inbound InboundDetourConfig
+		if err := json.Unmarshal([]byte(`{"protocol":"`+protocol+`","port":443}`), &inbound); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := inbound.Build(); err == nil || !strings.Contains(err.Error(), "unknown config id") {
+			t.Errorf("inbound %s: expected removed protocol rejection, got %v", protocol, err)
+		}
+		var outbound OutboundDetourConfig
+		if err := json.Unmarshal([]byte(`{"protocol":"`+protocol+`"}`), &outbound); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := outbound.Build(); err == nil || !strings.Contains(err.Error(), "unknown config id") {
+			t.Errorf("outbound %s: expected removed protocol rejection, got %v", protocol, err)
+		}
+	}
+	for _, protocol := range []string{"freedom", "direct", "blackhole", "block"} {
+		var inbound InboundDetourConfig
+		if err := json.Unmarshal([]byte(`{"protocol":"`+protocol+`","port":443}`), &inbound); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := inbound.Build(); err == nil {
+			t.Errorf("accepted outbound-only protocol %s as inbound", protocol)
+		}
+	}
+}
+
+func TestDirectOutboundSocketSettings(t *testing.T) {
+	for _, protocol := range []string{"freedom", "direct"} {
+		for _, security := range []string{"", "none"} {
+			var config OutboundDetourConfig
+			input := `{"protocol":"` + protocol + `","streamSettings":{"security":"` + security + `","sockopt":{"mark":7}}}`
+			if err := json.Unmarshal([]byte(input), &config); err != nil {
+				t.Fatal(err)
+			}
+			built, err := config.Build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sender, err := built.SenderSettings.GetInstance()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stream := sender.(*proxyman.SenderConfig).StreamSettings
+			if stream.GetEffectiveProtocol() != "tcp" || stream.SecurityType != "" || stream.SocketSettings.Mark != 7 {
+				t.Fatalf("unexpected direct socket settings: %v", stream)
+			}
+		}
+	}
+}
+
+func TestFoundationalOutboundsWithoutStreamSettings(t *testing.T) {
+	for _, protocol := range []string{"freedom", "direct", "blackhole", "block"} {
+		var config OutboundDetourConfig
+		if err := json.Unmarshal([]byte(`{"protocol":"`+protocol+`"}`), &config); err != nil {
+			t.Fatal(err)
 		}
 		built, err := config.Build()
 		if err != nil {
-			t.Fatalf("%s: Build: %v", c.input, err)
+			t.Fatalf("%s: %v", protocol, err)
 		}
-		if got := built.(*xdrive.Config).Xmux; !proto.Equal(got, c.want) {
-			t.Errorf("%s: xmux is %v, want %v", c.input, got, c.want)
+		sender, err := built.SenderSettings.GetInstance()
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-
-	config := new(XDriveConfig)
-	if err := json.Unmarshal([]byte(`{"service": "template", "template": {}, "xmux": {"maxConnections": 2, "maxConcurrency": 8}}`), config); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-	if _, err := config.Build(); err == nil {
-		t.Error("Build accepted maxConnections with maxConcurrency")
+		if sender.(*proxyman.SenderConfig).StreamSettings != nil {
+			t.Errorf("%s unexpectedly requires a transport: %v", protocol, sender)
+		}
+		proxy, err := built.ProxySettings.GetInstance()
+		if err != nil {
+			t.Fatal(err)
+		}
+		firewall := proxy.(*freedom.Config).Firewall
+		blocked := protocol == "blackhole" || protocol == "block"
+		if blocked && (len(firewall) != 1 || firewall[0].Action != freedom.RuleAction_Block) {
+			t.Errorf("%s lost block firewall: %v", protocol, firewall)
+		}
+		if !blocked && len(firewall) != 0 {
+			t.Errorf("%s unexpectedly blocks traffic: %v", protocol, firewall)
+		}
 	}
 }

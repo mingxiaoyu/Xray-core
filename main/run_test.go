@@ -10,7 +10,26 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/xtls/xray-core/core"
 )
+
+func TestHardcodedConfig(t *testing.T) {
+	config, err := core.LoadConfig("json", strings.NewReader(hardcodedConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Inbound) != 1 {
+		t.Fatalf("expected one retained inbound, got %d", len(config.Inbound))
+	}
+	instance, err := core.New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestRunConfigCommands(t *testing.T) {
 	if os.Getenv("XRAY_TEST_CONFIG_COMMAND") == "1" {

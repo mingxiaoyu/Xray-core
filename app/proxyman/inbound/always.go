@@ -15,6 +15,7 @@ import (
 	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/proxy"
 	"github.com/xtls/xray-core/transport/internet"
+	"github.com/xtls/xray-core/transport/internet/reality"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -67,6 +68,11 @@ func NewAlwaysOnInboundHandler(ctx context.Context, tag string, receiverConfig *
 	mss, err := internet.ToMemoryStreamConfig(receiverConfig.StreamSettings)
 	if err != nil {
 		return nil, errors.New("failed to parse stream config").Base(err)
+	}
+	if config, ok := proxyConfig.(proto.Message); ok && config.ProtoReflect().Descriptor().FullName() == "xray.proxy.vless.inbound.Config" {
+		if mss.ProtocolName != "splithttp" || reality.ConfigFromStreamSettings(mss) == nil {
+			return nil, errors.New("VLESS inbound requires XHTTP transport with REALITY security")
+		}
 	}
 
 	newCtx := session.ContextWithInbound(ctx, &session.Inbound{Tag: tag, Source: src})

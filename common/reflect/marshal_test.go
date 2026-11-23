@@ -10,13 +10,13 @@ import (
 	. "github.com/xtls/xray-core/common/reflect"
 	cserial "github.com/xtls/xray-core/common/serial"
 	iserial "github.com/xtls/xray-core/infra/conf/serial"
-	"github.com/xtls/xray-core/proxy/shadowsocks"
+	"github.com/xtls/xray-core/proxy/vless"
 )
 
 func TestMashalAccount(t *testing.T) {
-	account := &shadowsocks.Account{
-		Password:   "shadowsocks-password",
-		CipherType: shadowsocks.CipherType_CHACHA20_POLY1305,
+	account := &vless.Account{
+		Id:         "4784f9b8-a879-4fec-9718-ebddefa47750",
+		Encryption: "none",
 	}
 
 	user := &protocol.User{
@@ -30,7 +30,7 @@ func TestMashalAccount(t *testing.T) {
 		t.Error("marshal account failed")
 	}
 
-	kws := []string{"CHACHA20_POLY1305", "cipherType", "shadowsocks-password"}
+	kws := []string{"4784f9b8-a879-4fec-9718-ebddefa47750", "id", "encryption", "none"}
 	for _, kw := range kws {
 		if !strings.Contains(j, kw) {
 			t.Error("marshal account failed")
@@ -87,12 +87,12 @@ func TestMarshalConfigJson(t *testing.T) {
 	buf := bytes.NewBufferString(getConfig())
 	config, err := iserial.DecodeJSONConfig(buf)
 	if err != nil {
-		t.Error("decode JSON config failed")
+		t.Fatal("decode JSON config failed:", err)
 	}
 
 	bc, err := config.Build()
 	if err != nil {
-		t.Error("build core config failed")
+		t.Fatal("build core config failed:", err)
 	}
 
 	tmsg := cserial.ToTypedMessage(bc)
@@ -115,6 +115,8 @@ func TestMarshalConfigJson(t *testing.T) {
 		"inboundDownlink",
 		"outboundUplink",
 		"XHTTP_IN",
+		"xray.transport.internet.reality.Config",
+		"\"Fingerprint\": \"chrome\"",
 		"\"host\": \"bing.com\"",
 		"scMaxEachPostBytes",
 		"\"from\": 100",
@@ -154,17 +156,51 @@ func getConfig() string {
   "inbounds": [
     {
       "tag": "agentin",
-      "protocol": "http",
+      "protocol": "vless",
       "port": 18080,
       "listen": "127.0.0.1",
-      "settings": {}
+      "settings": {
+        "clients": [
+          { "id": "4784f9b8-a879-4fec-9718-ebddefa47750" }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "reality",
+        "realitySettings": {
+          "target": "bing.com:443",
+          "serverNames": ["bing.com"],
+          "privateKey": "aGSYystUbf59_9_6LKRxD27rmSW_-2_nyd9YG_Gwbks",
+          "shortIds": ["0123456789abcdef"]
+        },
+        "xhttpSettings": {
+          "path": "/agentin"
+        }
+      }
     },
     {
       "listen": "127.0.0.1",
       "port": 10085,
-      "protocol": "dokodemo-door",
+      "protocol": "vless",
       "settings": {
-        "address": "127.0.0.1"
+        "clients": [
+          { "id": "4784f9b8-a879-4fec-9718-ebddefa47750" }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "reality",
+        "realitySettings": {
+          "target": "bing.com:443",
+          "serverNames": ["bing.com"],
+          "privateKey": "aGSYystUbf59_9_6LKRxD27rmSW_-2_nyd9YG_Gwbks",
+          "shortIds": ["0123456789abcdef"]
+        },
+        "xhttpSettings": {
+          "path": "/api-in"
+        }
       },
       "tag": "api-in"
     }
@@ -207,7 +243,13 @@ func getConfig() string {
       "tag": "XHTTP_IN",
       "streamSettings": {
         "network": "xhttp",
-		"security": "tls",
+        "security": "reality",
+        "realitySettings": {
+          "fingerprint": "chrome",
+          "serverName": "bing.com",
+          "password": "E59WjnvZcQMu7tR7_BgyhycuEdBS-CtKxfImRCdAvFM",
+          "shortId": "0123456789abcdef"
+        },
         "xhttpSettings": {
           "host": "bing.com",
           "path": "/xhttp_client_upload",

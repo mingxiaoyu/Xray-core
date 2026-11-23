@@ -18,15 +18,20 @@ import (
 	"github.com/xtls/xray-core/common/serial"
 	core "github.com/xtls/xray-core/core"
 	. "github.com/xtls/xray-core/infra/conf"
-	"github.com/xtls/xray-core/proxy/vmess"
-	"github.com/xtls/xray-core/proxy/vmess/inbound"
-	"github.com/xtls/xray-core/transport/internet"
-	"github.com/xtls/xray-core/transport/internet/tls"
-	"github.com/xtls/xray-core/transport/internet/websocket"
+	"github.com/xtls/xray-core/proxy/vless"
+	"github.com/xtls/xray-core/proxy/vless/inbound"
 	"google.golang.org/protobuf/proto"
 )
 
 func TestXrayConfig(t *testing.T) {
+	var streamConfig StreamConfig
+	if err := json.Unmarshal([]byte(`{"network":"xhttp","security":"reality","realitySettings":`+realityServerSettings+`}`), &streamConfig); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := streamConfig.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
 	createParser := func() func(string) (proto.Message, error) {
 		return func(s string) (proto.Message, error) {
 			config := new(Config)
@@ -47,25 +52,19 @@ func TestXrayConfig(t *testing.T) {
 				},
 				"inbounds": [{
 					"streamSettings": {
-						"network": "ws",
-						"wsSettings": {
-							"host": "example.domain",
-							"path": ""
-						},
-						"tlsSettings": {
-							"alpn": "h2"
-						},
-						"security": "tls"
+						"network": "xhttp",
+						"security": "reality",
+						"realitySettings": ` + realityServerSettings + `
 					},
-					"protocol": "vmess",
-					"port": "443-500",
+					"protocol": "vless",
+					"port": 443,
 					"settings": {
 						"clients": [
 							{
-								"security": "aes-128-gcm",
 								"id": "0cdf8a45-303d-4fed-9780-29aa7f54175e"
 							}
-						]
+						],
+						"decryption": "none"
 					}
 				}],
 				"routing": {
@@ -117,38 +116,19 @@ func TestXrayConfig(t *testing.T) {
 						ReceiverSettings: serial.ToTypedMessage(&proxyman.ReceiverConfig{
 							PortList: &net.PortList{Range: []*net.PortRange{{
 								From: 443,
-								To:   500,
+								To:   443,
 							}}},
-							StreamSettings: &internet.StreamConfig{
-								ProtocolName: "websocket",
-								TransportSettings: []*internet.TransportConfig{
-									{
-										ProtocolName: "websocket",
-										Settings: serial.ToTypedMessage(&websocket.Config{
-											Host: "example.domain",
-										}),
-									},
-								},
-								SecurityType: "xray.transport.internet.tls.Config",
-								SecuritySettings: []*serial.TypedMessage{
-									serial.ToTypedMessage(&tls.Config{
-										NextProtocol: []string{"h2"},
-									}),
-								},
-							},
+							StreamSettings: stream,
 						}),
 						ProxySettings: serial.ToTypedMessage(&inbound.Config{
-							User: []*protocol.User{
+							Users: []*protocol.User{
 								{
-									Level: 0,
-									Account: serial.ToTypedMessage(&vmess.Account{
+									Account: serial.ToTypedMessage(&vless.Account{
 										Id: "0cdf8a45-303d-4fed-9780-29aa7f54175e",
-										SecuritySettings: &protocol.SecurityConfig{
-											Type: protocol.SecurityType_AES128_GCM,
-										},
 									}),
 								},
 							},
+							Decryption: "none",
 						}),
 					},
 				},

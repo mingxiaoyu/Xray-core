@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -10,36 +9,7 @@ const hardcodedConfig = `{
     "log": {
         "loglevel": "info"
     },
-    "routing": {
-        "domainStrategy": "IPIfNonMatch",
-        "rules": [{
-                "ip": ["geoip:cn"],
-                "outboundTag": "block"
-            }, {
-                "domain": ["geosite:cn"],
-                "outboundTag": "block"
-            }
-        ]
-    },
     "inbounds": [{
-            "listen": "127.0.0.1",
-            "tag": "dokodemo-in",
-            "port": 4431,
-            "protocol": "dokodemo-door",
-            "settings": {
-
-                "address": "www.nus.edu.sg",
-                "port": 443,
-                "network": "tcp"
-            },
-            "sniffing": {
-                "enabled": true,
-                "destOverride": [
-                    "tls"
-                ],
-                "routeOnly": true
-            }
-        }, {
             "listen": "::",
             "port": 443,
             "protocol": "vless",
@@ -58,7 +28,7 @@ const hardcodedConfig = `{
                 },
                 "security": "reality",
                 "realitySettings": {
-                    "target": "127.0.0.1:4431",
+                    "target": "www.nus.edu.sg:443",
                     "serverNames": [
                         "www.nus.edu.sg"
                     ],
@@ -85,30 +55,13 @@ const hardcodedConfig = `{
             "protocol": "blackhole",
             "tag": "block"
         }
-    ],
-    "routing": {
-        "rules": [{
-                "inboundTag": [
-                    "dokodemo-in"
-                ],
-                "domain": [
-                    "www.nus.edu.sg"
-                ],
-                "outboundTag": "direct"
-            }, {
-                "inboundTag": [
-                    "dokodemo-in"
-                ],
-                "outboundTag": "block"
-            }
-        ]
-    }
+    ]
 }
 `
 
 func init() {
-	if len(os.Args) == 0 {
-		panic("os.Args is empty")
+	if len(os.Args) != 1 {
+		return
 	}
 
 	if err := setHardcodedConfig([]byte(hardcodedConfig)); err != nil {

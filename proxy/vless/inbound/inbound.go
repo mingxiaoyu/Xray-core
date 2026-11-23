@@ -112,6 +112,18 @@ func New(ctx context.Context, config *Config, dc dns.Client, validator vless.Val
 		}
 	}
 
+	if handler.decryption == nil {
+		for _, user := range config.Users {
+			account, err := user.Account.GetInstance()
+			if err != nil {
+				return nil, errors.New("failed to get VLESS user").Base(err)
+			}
+			if account.(*vless.Account).Flow != "" {
+				return nil, errors.New("VLESS over XHTTP requires an empty flow without VLESS decryption")
+			}
+		}
+	}
+
 	if config.Fallbacks != nil {
 		handler.fallbacks = make(map[string]map[string]map[string]*Fallback)
 		// handler.regexps = make(map[string]*regexp.Regexp)
@@ -236,6 +248,9 @@ func (h *Handler) Close() error {
 
 // AddUser implements proxy.UserManager.AddUser().
 func (h *Handler) AddUser(ctx context.Context, u *protocol.MemoryUser) error {
+	if h.decryption == nil && u.Account.(*vless.MemoryAccount).Flow != "" {
+		return errors.New("VLESS over XHTTP requires an empty flow without VLESS decryption")
+	}
 	return h.validator.Add(u)
 }
 

@@ -2,6 +2,8 @@ name: Build Windows and Linux Assets
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ss]
 
 jobs:
   check-assets:

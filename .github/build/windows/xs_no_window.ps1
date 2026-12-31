@@ -1,0 +1,1 @@
+Start-Process -FilePath ".\xs.exe" -ArgumentList "-config .\config.json" -WindowStyle Hidden

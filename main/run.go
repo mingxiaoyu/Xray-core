@@ -24,22 +24,22 @@ import (
 
 var cmdRun = &base.Command{
 	UsageLine: "{{.Exec}} run [-c config.json] [-confdir dir]",
-	Short:     "Run Xray with config, the default command",
+	Short:     "Run xs with config, the default command",
 	Long: `
-Run Xray with config, the default command.
+Run xs with config, the default command.
 
 The -config=file, -c=file flags set the config files for
-Xray. Multiple assign is accepted.
+xs. Multiple assign is accepted.
 
 The -confdir=dir flag sets a dir with multiple json config
 
 The -format=json flag sets the format of config files.
 Default "auto".
 
-The -test flag tells Xray to test config files only,
+The -test flag tells xs to test config files only,
 without launching the server.
 
-The -dump flag tells Xray to print the merged config.
+The -dump flag tells xs to print the merged config.
 	`,
 }
 
@@ -52,10 +52,10 @@ func init() {
 }
 
 var (
-	configFiles cmdarg.Arg // "Config file for Xray.", the option is customed type, parse in main
+	configFiles cmdarg.Arg // "Config file for xs.", the option is customed type, parse in main
 	configDir   string
-	dump        = cmdRun.Flag.Bool("dump", false, "Dump merged config only, without launching Xray server.")
-	test        = cmdRun.Flag.Bool("test", false, "Test config file only, without launching Xray server.")
+	dump        = cmdRun.Flag.Bool("dump", false, "Dump merged config only, without launching xs server.")
+	test        = cmdRun.Flag.Bool("test", false, "Test config file only, without launching xs server.")
 	format      = cmdRun.Flag.String("format", "auto", "Format of input file.")
 	// TODO: Restore this flag and its help text when Lua privileged signature authorization is re-enabled.
 	// luaPrivilegedPublicKey = cmdRun.Flag.String("lua-privileged-pubkey", "", "Unpadded Base64URL Ed25519 public key for privileged local Lua scripts.")
@@ -64,7 +64,7 @@ var (
 	 * main func in this file is run.
 	 */
 	_ = func() bool {
-		cmdRun.Flag.Var(&configFiles, "config", "Config path for Xray.")
+		cmdRun.Flag.Var(&configFiles, "config", "Config path for xs.")
 		cmdRun.Flag.Var(&configFiles, "c", "Short alias of -config")
 		cmdRun.Flag.StringVar(&configDir, "confdir", "", "A dir with multiple json config")
 
@@ -80,7 +80,7 @@ func executeRun(cmd *base.Command, args []string) {
 	}
 
 	printVersion()
-	server, err := startXray()
+	server, err := startxs()
 	if err != nil {
 		fmt.Println("Failed to start:", err)
 		// Configuration error. Exit with a special value to prevent systemd from restarting.
@@ -214,7 +214,7 @@ func getConfigFormat() string {
 	return f
 }
 
-func startXray() (core.Server, error) {
+func startxs() (core.Server, error) {
 	// TODO: Restore public key initialization when Lua privileged signature authorization is re-enabled.
 	// if err := lua.SetPrivilegedPublicKey(*luaPrivilegedPublicKey); err != nil {
 	// 	return nil, errors.New("failed to configure Lua privileged authorization").Base(err)

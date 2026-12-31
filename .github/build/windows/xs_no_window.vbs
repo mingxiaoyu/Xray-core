@@ -1,0 +1,1 @@
+CreateObject("Wscript.Shell").Run "xs.exe -config config.json",0

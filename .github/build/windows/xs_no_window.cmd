@@ -1,0 +1,1 @@
+powershell.exe -ExecutionPolicy Bypass -File ".\xs_no_window.ps1"

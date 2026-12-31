@@ -1,6 +1,6 @@
-// Package core provides an entry point to use Xray core functionalities.
+// Package core provides an entry point to use xs core functionalities.
 //
-// Xray makes it possible to accept incoming network connections with certain
+// xs makes it possible to accept incoming network connections with certain
 // protocol, process the data, and send them through another connection with
 // the same or a difference protocol on demand.
 //
@@ -25,7 +25,7 @@ var (
 
 var (
 	build    = "Custom"
-	codename = "Xray, Penetrates Everything."
+	codename = "xs, Penetrates Everything."
 	intro    = "A unified platform for anti-censorship."
 )
 
@@ -57,7 +57,7 @@ func init() {
 	}
 }
 
-// Version returns Xray's version as a string, in the form of "x.y.z" where x, y and z are numbers.
+// Version returns xs's version as a string, in the form of "x.y.z" where x, y and z are numbers.
 // ".z" part may be omitted in regular releases.
 func Version() string {
 	return fmt.Sprintf("%v.%v.%v", Version_x, Version_y, Version_z)
@@ -66,7 +66,7 @@ func Version() string {
 // VersionStatement returns a list of strings representing the full version info.
 func VersionStatement() []string {
 	return []string{
-		serial.Concat("Xray ", Version(), " (", codename, ") ", build, " (", runtime.Version(), " ", runtime.GOOS, "/", runtime.GOARCH, ")"),
+		serial.Concat("xs ", Version(), " (", codename, ") ", build, " (", runtime.Version(), " ", runtime.GOOS, "/", runtime.GOARCH, ")"),
 		intro,
 	}
 }
